@@ -5,11 +5,18 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "build": "tsc && vite build",
+    "build": "tsc && vite build && npm --prefix ../.. run sync:remote-ios-assets",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
+    "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "CARGO_TARGET_DIR=../../../target/remote tauri build"
+    "tauri:build": "CARGO_TARGET_DIR=../../../target/remote tauri build",
+    "ios:init": "tauri ios init && npm --prefix ../.. run prepare:remote-ios",
+    "ios:dev": "tauri ios dev",
+    "ios:clean": "rm -rf src-tauri/gen/apple/build",
+    "ios:build": "npm run ios:clean && tauri ios build",
+    "ios:build:sim": "npm run ios:clean && tauri ios build --debug --target aarch64-sim --no-sign --ci",
+    "ios:build:device": "npm run ios:clean && tauri ios build --debug --target aarch64 --no-sign --ci"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",

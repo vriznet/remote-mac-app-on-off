@@ -101,7 +101,12 @@ fn load_store(path: &PathBuf) -> RemoteStore {
     fs::read_to_string(path)
         .ok()
         .and_then(|raw| serde_json::from_str::<Vec<RegisteredMac>>(&raw).ok())
-        .map(|macs| RemoteStore { macs })
+        .map(|mut macs| {
+            for mac in macs.iter_mut() {
+                mac.host = normalize_host(&mac.host);
+            }
+            RemoteStore { macs }
+        })
         .unwrap_or_default()
 }
 
@@ -110,8 +115,20 @@ fn persist(path: &PathBuf, store: &RemoteStore) -> Result<(), String> {
     fs::write(path, raw).map_err(|error| error.to_string())
 }
 
+fn normalize_host(host: &str) -> String {
+    host.trim()
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .trim_end_matches('/')
+        .split('/')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_string()
+}
+
 fn base_url(mac: &RegisteredMac) -> String {
-    format!("http://{}:{}", mac.host.trim(), mac.port)
+    format!("http://{}:{}", normalize_host(&mac.host), mac.port)
 }
 
 fn normalize_error(error: reqwest::Error) -> String {
@@ -151,6 +168,22 @@ fn find_mac(state: &AppState, id: &str) -> Result<RegisteredMac, String> {
         .ok_or_else(|| "등록된 Mac을 찾을 수 없습니다.".to_string())
 }
 
+fn update_mac_status(
+    state: &AppState,
+    id: &str,
+    status: ConnectionStatus,
+    message: String,
+) -> Result<(), String> {
+    let mut store = state.store.lock().map_err(|_| "저장소 잠금 실패".to_string())?;
+    if let Some(existing) = store.macs.iter_mut().find(|item| item.id == id) {
+        existing.host = normalize_host(&existing.host);
+        existing.status = status;
+        existing.last_checked_at = Some(Utc::now().to_rfc3339());
+        existing.last_message = Some(message);
+    }
+    persist(&state.store_path, &store)
+}
+
 #[tauri::command]
 fn list_macs(state: tauri::State<AppState>) -> Result<Vec<RegisteredMac>, String> {
     let store = state.store.lock().map_err(|_| "저장소 잠금 실패".to_string())?;
@@ -159,14 +192,15 @@ fn list_macs(state: tauri::State<AppState>) -> Result<Vec<RegisteredMac>, String
 
 #[tauri::command]
 fn save_mac(mac: MacDraft, state: tauri::State<AppState>) -> Result<RegisteredMac, String> {
-    if mac.name.trim().is_empty() || mac.host.trim().is_empty() || mac.token.trim().is_empty() {
+    let host = normalize_host(&mac.host);
+    if mac.name.trim().is_empty() || host.is_empty() || mac.token.trim().is_empty() {
         return Err("이름, 주소, 연결 토큰을 모두 입력하세요.".to_string());
     }
 
     let saved = RegisteredMac {
         id: mac.id.unwrap_or_else(|| Uuid::new_v4().to_string()),
         name: mac.name.trim().to_string(),
-        host: mac.host.trim().to_string(),
+        host,
         port: mac.port,
         token: mac.token.trim().to_string(),
         status: ConnectionStatus::Unknown,
@@ -227,7 +261,21 @@ async fn test_connection(id: String, state: tauri::State<'_, AppState>) -> Resul
 #[tauri::command]
 async fn fetch_apps(id: String, state: tauri::State<'_, AppState>) -> Result<Vec<ManagedApp>, String> {
     let mac = find_mac(&state, &id)?;
-    authed_get::<Vec<ManagedApp>>(&state.client, &mac, "/apps").await
+    match authed_get::<Vec<ManagedApp>>(&state.client, &mac, "/apps").await {
+        Ok(apps) => {
+            let _ = update_mac_status(&state, &id, ConnectionStatus::Online, "Mac Agent online".to_string());
+            Ok(apps)
+        }
+        Err(message) => {
+            let status = if message.contains("인증") {
+                ConnectionStatus::AuthFailed
+            } else {
+                ConnectionStatus::Offline
+            };
+            let _ = update_mac_status(&state, &id, status, message.clone());
+            Err(message)
+        }
+    }
 }
 
 #[tauri::command]
@@ -248,14 +296,21 @@ async fn send_command(
         .map_err(normalize_error)?;
 
     if response.status() == StatusCode::UNAUTHORIZED {
-        return Err("인증에 실패했습니다. Mac Agent의 연결 토큰을 다시 확인하세요.".to_string());
+        let message = "인증에 실패했습니다. Mac Agent의 연결 토큰을 다시 확인하세요.".to_string();
+        let _ = update_mac_status(&state, &id, ConnectionStatus::AuthFailed, message.clone());
+        return Err(message);
     }
     if !response.status().is_success() {
-        return Err(format!("Agent 명령 오류: {}", response.status()));
+        let message = format!("Agent 명령 오류: {}", response.status());
+        let _ = update_mac_status(&state, &id, ConnectionStatus::Offline, message.clone());
+        return Err(message);
     }
-    response.json::<CommandResult>().await.map_err(|error| error.to_string())
+    let result = response.json::<CommandResult>().await.map_err(|error| error.to_string())?;
+    let _ = update_mac_status(&state, &id, ConnectionStatus::Online, "Mac Agent online".to_string());
+    Ok(result)
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {

@@ -63,6 +63,42 @@ Add a Mac with:
 
 After saving, tap connection test. If it succeeds, fetch the app list and use the launch, quit, and restart buttons.
 
+## Prepare The iPhone Remote For iOS
+
+Initialize or regenerate the Tauri iOS/Xcode project:
+
+```bash
+npm --workspace apps/remote run ios:init
+```
+
+This creates the Xcode project at:
+
+```text
+apps/remote/src-tauri/gen/apple/remote_mac_remote.xcodeproj
+```
+
+The init script also patches the generated iOS `Info.plist` with:
+
+- `NSLocalNetworkUsageDescription`
+- `NSAppTransportSecurity.NSAllowsLocalNetworking`
+
+Those keys are needed because the Remote app talks to the Mac Agent over the local network during the MVP.
+
+To verify the iOS build without code signing:
+
+```bash
+npm --workspace apps/remote run ios:build:sim
+npm --workspace apps/remote run ios:build:device
+```
+
+To open the project in Xcode:
+
+```bash
+npm --workspace apps/remote run tauri -- ios build --open
+```
+
+For installation on a real iPhone or TestFlight upload, set the Apple development team in Xcode or provide `APPLE_DEVELOPMENT_TEAM`. The project currently leaves this unset so the person doing TestFlight can choose the correct Apple team.
+
 ## Local End-To-End Test
 
 For a same-machine smoke test:

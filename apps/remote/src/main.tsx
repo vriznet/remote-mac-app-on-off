@@ -60,6 +60,15 @@ const emptyDraft: MacDraft = {
   token: "",
 };
 
+const viewportContent = "width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover";
+
+function resetViewportScale() {
+  const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+  if (viewport) {
+    viewport.setAttribute("content", viewportContent);
+  }
+}
+
 function statusLabel(status: ConnectionStatus) {
   if (status === "online") return "Online";
   if (status === "offline") return "Offline";
@@ -71,6 +80,24 @@ function friendlyNetworkHint(message?: string) {
   return (
     message ||
     "Mac Agent가 실행 중인지, iPhone과 Mac이 같은 로컬 네트워크에 있는지, 주소와 인증 토큰이 올바른지 확인하세요."
+  );
+}
+
+function markMacStatus(
+  macs: RegisteredMac[],
+  id: string,
+  status: ConnectionStatus,
+  message?: string,
+) {
+  return macs.map((mac) =>
+    mac.id === id
+      ? {
+          ...mac,
+          status,
+          lastCheckedAt: new Date().toISOString(),
+          lastMessage: message,
+        }
+      : mac,
   );
 }
 
@@ -92,6 +119,12 @@ function App() {
   }, []);
 
   useEffect(() => {
+    const handleFocusOut = () => window.setTimeout(resetViewportScale, 0);
+    window.addEventListener("focusout", handleFocusOut);
+    return () => window.removeEventListener("focusout", handleFocusOut);
+  }, []);
+
+  useEffect(() => {
     if (selectedMac) {
       void loadApps(selectedMac);
     } else {
@@ -107,6 +140,8 @@ function App() {
 
   async function saveDraft() {
     if (!draft) return;
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    resetViewportScale();
     setBusy("save");
     try {
       const saved = await invoke<RegisteredMac>("save_mac", { mac: draft });
@@ -147,9 +182,13 @@ function App() {
     try {
       const list = await invoke<ManagedApp[]>("fetch_apps", { id: mac.id });
       setApps(list);
+      setMacs((current) => markMacStatus(current, mac.id, "online", "Mac Agent online"));
       setNotice("");
     } catch (error) {
       setApps([]);
+      const message = friendlyNetworkHint(String(error));
+      const status = message.includes("인증") ? "auth_failed" : "offline";
+      setMacs((current) => markMacStatus(current, mac.id, status, message));
       setNotice(friendlyNetworkHint(String(error)));
     } finally {
       setBusy(null);
@@ -165,9 +204,13 @@ function App() {
         appId: app.id,
         action,
       });
+      setMacs((current) => markMacStatus(current, selectedMac.id, "online", "Mac Agent online"));
       setNotice(result.message);
       if (result.app) setApps((current) => current.map((item) => (item.id === result.app!.id ? result.app! : item)));
     } catch (error) {
+      const message = friendlyNetworkHint(String(error));
+      const status = message.includes("인증") ? "auth_failed" : "offline";
+      setMacs((current) => markMacStatus(current, selectedMac.id, status, message));
       setNotice(friendlyNetworkHint(String(error)));
     } finally {
       setBusy(null);
@@ -179,7 +222,13 @@ function App() {
       <section className="topbar">
         <div>
           <p className="eyebrow">Remote Mac App On Off</p>
-          <h1>{selectedMac ? selectedMac.name : "Mac Remote"}</h1>
+          <h1>Mac Remote</h1>
+          {selectedMac && (
+            <p className="current-target">
+              <span className={`status-dot inline ${selectedMac.status}`} />
+              {selectedMac.name}
+            </p>
+          )}
         </div>
         <button className="icon-button" onClick={() => setDraft(emptyDraft)} title="Add Mac">
           <Plus size={22} />
