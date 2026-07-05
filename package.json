@@ -1,0 +1,19 @@
+{
+  "name": "remote-mac-app-on-off",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "apps/remote",
+    "apps/agent"
+  ],
+  "scripts": {
+    "dev:remote": "npm --workspace apps/remote run tauri:dev",
+    "dev:agent": "npm --workspace apps/agent run tauri:dev",
+    "build:remote": "npm --workspace apps/remote run tauri:build",
+    "build:agent": "npm --workspace apps/agent run tauri:build",
+    "check": "npm --workspaces run typecheck && cargo check --manifest-path apps/remote/src-tauri/Cargo.toml && cargo check --manifest-path apps/agent/src-tauri/Cargo.toml"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0"
+  }
+}

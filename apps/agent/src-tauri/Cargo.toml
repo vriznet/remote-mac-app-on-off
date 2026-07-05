@@ -1,0 +1,24 @@
+[package]
+name = "remote_mac_agent"
+version = "0.1.0"
+description = "Mac Agent for Remote Mac App On Off"
+edition = "2021"
+
+[lib]
+name = "remote_mac_agent_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+axum = "0.7"
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "5"
+hostname = "0.4"
+local-ip-address = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tokio = { version = "1", features = ["macros", "net", "process", "sync", "time"] }
+uuid = { version = "1", features = ["v4", "serde"] }
